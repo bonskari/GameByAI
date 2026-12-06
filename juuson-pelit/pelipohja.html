@@ -2,7 +2,7 @@
 <html lang="fi">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="game-version" content="1.1.0">
+<meta name="game-version" content="1.2.0">
 <title>Goala</title>
 <style>
 *{box-sizing:border-box}
@@ -13,7 +13,7 @@ header{top:.6rem;left:.6rem}
 header h1{font-size:1.2rem;margin:0}
 header small{color:#d8e6c8}
 aside{top:.6rem;right:.6rem}
-ol{display:flex;list-style:none;padding:0;margin:.35rem 0 0;gap:.25rem}
+ol{display:flex;list-style:none;padding:0;margin:.35rem 0 0;gap:.25rem;max-width:9rem;flex-wrap:wrap}
 li{display:grid;place-items:center;width:1.55rem;height:1.55rem;border:1px solid #a8bb9c;border-radius:4px}
 li.found{background:#d4efa3;color:#193500;font-weight:bold}
 footer{bottom:.6rem;left:50%;transform:translateX(-50%);width:max-content;max-width:95%;text-align:center}
@@ -34,10 +34,14 @@ const hint = document.querySelector('#hint');
 const count = document.querySelector('#count');
 const field = {width: 2100, height: 1450};
 const player = {x: 340, y: 430, facing: 1};
+const tallTrees = [{x:420,y:550},{x:900,y:375},{x:1450,y:765},{x:670,y:1130}];
+const clearings = [{x:640,y:440,rx:160,ry:110},{x:1490,y:570,rx:235,ry:145},{x:1130,y:1120,rx:220,ry:145}];
 const plants = [
   {x: 550, y: 480, flower: '🌼'}, {x: 1000, y: 240, flower: '🌷'},
   {x: 1550, y: 520, flower: '🪻'}, {x: 1850, y: 1050, flower: '🌻'},
-  {x: 1130, y: 1190, flower: '🍀'}, {x: 490, y: 1070, flower: '🌸'}
+  {x: 1130, y: 1190, flower: '🍀'}, {x: 490, y: 1070, flower: '🌸'},
+  {x:700,y:419,flower:'🌺'}, {x:1400,y:620,flower:'🌿'},
+  {x:1630,y:645,flower:'🌼'}, {x:1245,y:1050,flower:'🌷'}
 ].map((plant, index) => {
   const box = document.createElement('li');
   box.setAttribute('aria-label', 'Kasvi ' + (index + 1) + ', etsimättä');
@@ -54,14 +58,17 @@ function random() {
 const trees = Array.from({length: 160}, () => ({
   x: random() * field.width, y: random() * field.height, size: 23 + random() * 29
 })).filter(tree => Math.hypot(tree.x - 340, tree.y - 430) > 85 &&
-  plants.every(plant => Math.hypot(tree.x - plant.x, tree.y - plant.y) > 75));
+  plants.every(plant => Math.hypot(tree.x - plant.x, tree.y - plant.y) > 75) &&
+  tallTrees.every(t => Math.hypot(tree.x-t.x,tree.y-t.y) > 90) &&
+  clearings.every(c => Math.hypot((tree.x-c.x)/c.rx,(tree.y-c.y)/c.ry) > 1));
 const tufts = Array.from({length: 680}, () => ({
   x: random() * field.width, y: random() * field.height, size: 3 + random() * 9
 }));
 
 let found = 0;
 let width, height, scale, last;
-let held = false;
+let held = false, heldB = false;
+let climbing = false, elevation = 0, jump = null;
 function resize() {
   width = canvas.clientWidth;
   height = canvas.clientHeight;
@@ -89,6 +96,9 @@ function play(pad, dt) {
   const a = !!pad?.buttons[0]?.pressed;
   const pressed = a && !held;
   held = a;
+  const b = !!pad?.buttons[1]?.pressed;
+  const climbPressed = b && !heldB;
+  heldB = b;
   if (!pad) return 'Yhdistä ohjain. Paina nappia.';
   if (found === plants.length) {
     if (pressed) {
@@ -101,6 +111,41 @@ function play(pad, dt) {
   }
   const x = axis(pad.axes[0]) || (+!!pad.buttons[15]?.pressed - +!!pad.buttons[14]?.pressed);
   const y = axis(pad.axes[1]) || (+!!pad.buttons[13]?.pressed - +!!pad.buttons[12]?.pressed);
+  if (jump) {
+    jump.progress = Math.min(1, jump.progress + dt / .95);
+    player.x = jump.x + (jump.endX - jump.x) * jump.progress;
+    player.y = jump.y + (jump.endY - jump.y) * jump.progress;
+    elevation = 150 * (1 - jump.progress) + 115 * Math.sin(Math.PI * jump.progress);
+    if (jump.progress === 1) {
+      jump = null;
+      elevation = 0;
+    }
+    return 'Pitkä hyppy!';
+  }
+
+  if (climbing) {
+    elevation = Math.min(150, elevation + 180 * dt);
+    if (elevation === 150 && pressed) {
+      const length = Math.hypot(x, y);
+      const dx = length ? x / length : player.facing;
+      const dy = length ? y / length : 0;
+      jump = {x:player.x, y:player.y, progress:0,
+        endX:clamp(player.x + dx * 440,25,field.width-25),
+        endY:clamp(player.y + dy * 440,25,field.height-25)};
+      climbing = false;
+      return 'Pitkä hyppy!';
+    }
+    return elevation === 150 ? 'Valitse suunta. Hyppää: A' : 'Koala kiipeää!';
+  }
+
+  const tree = tallTrees.find(t => Math.hypot(t.x-player.x,t.y-player.y) < 65);
+  if (tree && climbPressed) {
+    climbing = true;
+    player.x = tree.x + 14;
+    player.y = tree.y;
+    return 'Koala kiipeää!';
+  }
+
   const speed = 235 * dt / Math.max(1, Math.hypot(x, y));
   player.x = clamp(player.x + x * speed, 25, field.width - 25);
   player.y = clamp(player.y + y * speed, 25, field.height - 25);
@@ -113,7 +158,7 @@ function play(pad, dt) {
     updateList();
     return found === plants.length ? 'Löysit kaikki! Pelaa uudestaan: A' : 'Liiku tikulla. Etsi kasveja.';
   }
-  return nearby ? 'Poimi kasvi: A' : 'Liiku tikulla. Etsi kasveja.';
+  return nearby ? 'Poimi kasvi: A' : tree ? 'Kiipeä puuhun: B' : 'Liiku tikulla. Etsi kasveja.';
 }
 
 function ellipse(x, y, rx, ry, color) {
@@ -135,6 +180,7 @@ function draw() {
   const visible = item => item.x > cameraX - 70 && item.x < cameraX + viewW + 70 &&
     item.y > cameraY - 70 && item.y < cameraY + viewH + 70;
 
+  for (const c of clearings) ellipse(c.x,c.y,c.rx,c.ry,'#62874b');
   ctx.strokeStyle = '#6e9257';
   ctx.lineWidth = 2;
   ctx.beginPath();
@@ -153,6 +199,17 @@ function draw() {
     ellipse(x - size * .25, y - size * .2, size * .67, size * .55, '#39704a');
     ellipse(x - size * .38, y - size * .35, size * .34, size * .24, '#4e8451');
   }
+  for (const {x,y} of tallTrees) {
+    ellipse(x,y+6,30,12,'#364c32');
+    ctx.fillStyle = '#634532';
+    ctx.fillRect(x-13,y-145,26,145);
+    ctx.fillStyle = '#926c44';
+    ctx.fillRect(x-8,y-142,7,130);
+    ellipse(x,y-145,68,31,'#1c4935');
+    ellipse(x-27,y-154,43,29,'#275e3d');
+    ellipse(x+29,y-152,41,27,'#316947');
+    ellipse(x,y-170,47,30,'#3e7951');
+  }
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.font = '32px system-ui';
@@ -163,10 +220,17 @@ function draw() {
     ctx.fillText(plant.flower, plant.x, plant.y - 5);
   }
   ellipse(player.x, player.y + 12, 19, 8, '#2f503c');
-  ellipse(player.x, player.y + 5, 15, 17, '#eab45f');
-  ellipse(player.x, player.y - 14, 14, 13, '#ffe2b1');
-  ellipse(player.x, player.y - 22, 16, 8, '#814a3a');
-  ellipse(player.x + player.facing * 6, player.y - 13, 2, 2.5, '#251e1a');
+  const y = player.y - elevation;
+  ellipse(player.x,y+5,15,16,'#828d95');
+  ellipse(player.x,y+9,10,10,'#c6cfd0');
+  for (const side of [-1,1]) {
+    ellipse(player.x+side*14,y-19,9,10,'#929da3');
+    ellipse(player.x+side*14,y-19,5,6,'#ddc3c4');
+  }
+  ellipse(player.x,y-13,15,12,'#abb6ba');
+  ellipse(player.x-6,y-15,2,2.5,'#262b2c');
+  ellipse(player.x+6,y-15,2,2.5,'#262b2c');
+  ellipse(player.x+player.facing*2,y-10,4,5,'#303233');
 }
 
 function frame(now) {
