@@ -1,41 +1,184 @@
 <!doctype html>
 <html lang="fi">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="game-version" content="1.0.1">
-  <title>Goala</title>
-  <style>
-    :root { color-scheme: dark; font: 1.1rem system-ui, sans-serif; background: #161a21; color: #eef1f7; }
-    body { min-height: 100dvh; margin: 0; display: grid; place-items: center; text-align: center; }
-    main { padding: 1.5rem; }
-    h1 { margin: 0 0 .75rem; }
-    #version { position: absolute; inset: 1rem 0 auto; color: #b6c1d3; }
-  </style>
-</head>
-<body>
-  <small id="version"></small>
-  <main>
-    <h1>Goala</h1>
-    <p id="controller">Yhdistä peliohjain ja paina ohjaimen nappia.</p>
-  </main>
-  <script>
-    const versionSelector = 'meta[name="game-version"]';
-    const currentVersion = document.querySelector(versionSelector).content;
-    document.querySelector('#version').textContent = 'Versio ' + currentVersion;
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="game-version" content="1.1.0">
+<title>Goala</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#223d2d;color:#fff7d9;font:1rem system-ui,sans-serif}
+canvas{display:block;width:100%;height:100dvh}
+header,aside,footer{position:fixed;background:#152b23eb;border:1px solid #78987b;border-radius:12px;padding:.65rem .85rem}
+header{top:.6rem;left:.6rem}
+header h1{font-size:1.2rem;margin:0}
+header small{color:#d8e6c8}
+aside{top:.6rem;right:.6rem}
+ol{display:flex;list-style:none;padding:0;margin:.35rem 0 0;gap:.25rem}
+li{display:grid;place-items:center;width:1.55rem;height:1.55rem;border:1px solid #a8bb9c;border-radius:4px}
+li.found{background:#d4efa3;color:#193500;font-weight:bold}
+footer{bottom:.6rem;left:50%;transform:translateX(-50%);width:max-content;max-width:95%;text-align:center}
+</style>
+<canvas aria-label="Goalan metsä" id="world"></canvas>
+<header><h1>Goala</h1><small id="version"></small></header>
+<aside aria-label="Kasvilista">Kasvit <span id="count"></span><ol id="list"></ol></aside>
+<footer id="hint" role="status">Yhdistä ohjain. Paina nappia.</footer>
+<script>
+const versionSelector = 'meta[name="game-version"]';
+const currentVersion = document.querySelector(versionSelector).content;
+document.querySelector('#version').textContent = 'Versio ' + currentVersion;
 
-    const controllerStatus = document.querySelector('#controller');
-    function updateController() {
-      const connected = Array.from(navigator.getGamepads?.() ?? []).some(Boolean);
-      controllerStatus.textContent = connected
-        ? 'Peliohjain yhdistetty.'
-        : 'Yhdistä peliohjain ja paina ohjaimen nappia.';
+const canvas = document.querySelector('#world');
+const ctx = canvas.getContext('2d');
+const list = document.querySelector('#list');
+const hint = document.querySelector('#hint');
+const count = document.querySelector('#count');
+const field = {width: 2100, height: 1450};
+const player = {x: 340, y: 430, facing: 1};
+const plants = [
+  {x: 550, y: 480, flower: '🌼'}, {x: 1000, y: 240, flower: '🌷'},
+  {x: 1550, y: 520, flower: '🪻'}, {x: 1850, y: 1050, flower: '🌻'},
+  {x: 1130, y: 1190, flower: '🍀'}, {x: 490, y: 1070, flower: '🌸'}
+].map((plant, index) => {
+  const box = document.createElement('li');
+  box.setAttribute('aria-label', 'Kasvi ' + (index + 1) + ', etsimättä');
+  list.append(box);
+  return {...plant, box, found: false};
+});
+
+let seed = 49;
+function random() {
+  seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+  return seed / 4294967296;
+}
+
+const trees = Array.from({length: 160}, () => ({
+  x: random() * field.width, y: random() * field.height, size: 23 + random() * 29
+})).filter(tree => Math.hypot(tree.x - 340, tree.y - 430) > 85 &&
+  plants.every(plant => Math.hypot(tree.x - plant.x, tree.y - plant.y) > 75));
+const tufts = Array.from({length: 680}, () => ({
+  x: random() * field.width, y: random() * field.height, size: 3 + random() * 9
+}));
+
+let found = 0;
+let width, height, scale, last;
+let held = false;
+function resize() {
+  width = canvas.clientWidth;
+  height = canvas.clientHeight;
+  scale = Math.min(devicePixelRatio || 1, 2);
+  canvas.width = width * scale;
+  canvas.height = height * scale;
+}
+addEventListener('resize', resize);
+resize();
+
+function updateList() {
+  count.textContent = found + '/' + plants.length;
+  plants.forEach((plant, index) => {
+    plant.box.textContent = plant.found ? '✓' : '';
+    plant.box.classList.toggle('found', plant.found);
+    plant.box.setAttribute('aria-label', 'Kasvi ' + (index + 1) +
+      (plant.found ? ', löydetty' : ', etsimättä'));
+  });
+}
+updateList();
+
+const clamp = (value, min, max) => Math.min(Math.max(min, max), Math.max(min, value));
+const axis = value => Math.abs(value ?? 0) > 0.2 ? value : 0;
+function play(pad, dt) {
+  const a = !!pad?.buttons[0]?.pressed;
+  const pressed = a && !held;
+  held = a;
+  if (!pad) return 'Yhdistä ohjain. Paina nappia.';
+  if (found === plants.length) {
+    if (pressed) {
+      found = 0;
+      plants.forEach(plant => { plant.found = false; });
+      Object.assign(player, {x: 340, y: 430, facing: 1});
+      updateList();
     }
+    return found ? 'Löysit kaikki! Pelaa uudestaan: A' : 'Liiku tikulla. Etsi kasveja.';
+  }
+  const x = axis(pad.axes[0]) || (+!!pad.buttons[15]?.pressed - +!!pad.buttons[14]?.pressed);
+  const y = axis(pad.axes[1]) || (+!!pad.buttons[13]?.pressed - +!!pad.buttons[12]?.pressed);
+  const speed = 235 * dt / Math.max(1, Math.hypot(x, y));
+  player.x = clamp(player.x + x * speed, 25, field.width - 25);
+  player.y = clamp(player.y + y * speed, 25, field.height - 25);
+  if (x) player.facing = Math.sign(x);
+  const nearby = plants.find(plant => !plant.found &&
+    Math.hypot(plant.x - player.x, plant.y - player.y) < 52);
+  if (nearby && pressed) {
+    nearby.found = true;
+    found++;
+    updateList();
+    return found === plants.length ? 'Löysit kaikki! Pelaa uudestaan: A' : 'Liiku tikulla. Etsi kasveja.';
+  }
+  return nearby ? 'Poimi kasvi: A' : 'Liiku tikulla. Etsi kasveja.';
+}
 
-    window.addEventListener('gamepadconnected', updateController);
-    window.addEventListener('gamepaddisconnected', updateController);
-    updateController();
+function ellipse(x, y, rx, ry, color) {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+  ctx.fill();
+}
 
+function draw() {
+  const zoom = Math.min(1, Math.max(.65, width / 720));
+  const viewW = width / zoom, viewH = height / zoom;
+  const cameraX = clamp(player.x - viewW / 2, 0, field.width - viewW);
+  const cameraY = clamp(player.y - viewH / 2, 0, field.height - viewH);
+  ctx.setTransform(scale * zoom, 0, 0, scale * zoom,
+    -cameraX * scale * zoom, -cameraY * scale * zoom);
+  ctx.fillStyle = '#527840';
+  ctx.fillRect(cameraX, cameraY, viewW, viewH);
+  const visible = item => item.x > cameraX - 70 && item.x < cameraX + viewW + 70 &&
+    item.y > cameraY - 70 && item.y < cameraY + viewH + 70;
+
+  ctx.strokeStyle = '#6e9257';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (const tuft of tufts.filter(visible)) {
+    ctx.moveTo(tuft.x, tuft.y);
+    ctx.lineTo(tuft.x - 3, tuft.y - tuft.size);
+    ctx.moveTo(tuft.x, tuft.y);
+    ctx.lineTo(tuft.x + 5, tuft.y - tuft.size * .7);
+  }
+  ctx.stroke();
+
+  for (const tree of trees.filter(visible)) {
+    const {x, y, size} = tree;
+    ellipse(x + 6, y + 9, size, size * .72, '#3f6236');
+    ellipse(x, y, size, size * .78, '#2b583d');
+    ellipse(x - size * .25, y - size * .2, size * .67, size * .55, '#39704a');
+    ellipse(x - size * .38, y - size * .35, size * .34, size * .24, '#4e8451');
+  }
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '32px system-ui';
+  for (const plant of plants.filter(visible)) {
+    if (plant.found) continue;
+    const close = Math.hypot(plant.x - player.x, plant.y - player.y) < 52;
+    ellipse(plant.x, plant.y + 9, 17, 7, close ? '#f3e699' : '#3f6639');
+    ctx.fillText(plant.flower, plant.x, plant.y - 5);
+  }
+  ellipse(player.x, player.y + 12, 19, 8, '#2f503c');
+  ellipse(player.x, player.y + 5, 15, 17, '#eab45f');
+  ellipse(player.x, player.y - 14, 14, 13, '#ffe2b1');
+  ellipse(player.x, player.y - 22, 16, 8, '#814a3a');
+  ellipse(player.x + player.facing * 6, player.y - 13, 2, 2.5, '#251e1a');
+}
+
+function frame(now) {
+  const dt = last === undefined ? 0 : Math.min((now - last) / 1000, .05);
+  last = now;
+  const pad = Array.from(navigator.getGamepads?.() ?? []).find(Boolean);
+  const message = play(pad, dt);
+  if (hint.textContent !== message) hint.textContent = message;
+  draw();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
     let checking = false;
     async function checkForUpdate() {
       if (checking || document.hidden) return;
@@ -59,6 +202,6 @@
     setInterval(checkForUpdate, 5000);
     document.addEventListener('visibilitychange', checkForUpdate);
     checkForUpdate();
-  </script>
-</body>
+
+</script>
 </html>
