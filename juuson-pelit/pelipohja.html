@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="fi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="game-version" content="1.0.0">
+  <title>Uusi peli</title>
+  <style>
+    :root { color-scheme: dark; font: 1.1rem system-ui, sans-serif; background: #161a21; color: #eef1f7; }
+    body { min-height: 100dvh; margin: 0; display: grid; place-items: center; text-align: center; }
+    main { padding: 1.5rem; }
+    h1 { margin: 0 0 .75rem; }
+    #version { position: absolute; inset: 1rem 0 auto; color: #b6c1d3; }
+  </style>
+</head>
+<body>
+  <small id="version"></small>
+  <main>
+    <h1>Uusi peli</h1>
+    <p id="controller">Yhdistä peliohjain ja paina ohjaimen nappia.</p>
+  </main>
+  <script>
+    const versionSelector = 'meta[name="game-version"]';
+    const currentVersion = document.querySelector(versionSelector).content;
+    document.querySelector('#version').textContent = 'Versio ' + currentVersion;
+
+    const controllerStatus = document.querySelector('#controller');
+    function updateController() {
+      const connected = Array.from(navigator.getGamepads?.() ?? []).some(Boolean);
+      controllerStatus.textContent = connected
+        ? 'Peliohjain yhdistetty.'
+        : 'Yhdistä peliohjain ja paina ohjaimen nappia.';
+    }
+
+    window.addEventListener('gamepadconnected', updateController);
+    window.addEventListener('gamepaddisconnected', updateController);
+    updateController();
+
+    let checking = false;
+    async function checkForUpdate() {
+      if (checking || document.hidden) return;
+      checking = true;
+      const url = new URL(location.href);
+      url.searchParams.set('_update', Date.now());
+      try {
+        const response = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(8000) });
+        if (!response.ok) return;
+        const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+        const nextVersion = page.querySelector(versionSelector)?.content;
+        if (nextVersion && nextVersion !== currentVersion) location.replace(url);
+      } catch {
+        // Retry on the next check if the network is unavailable.
+      } finally {
+        checking = false;
+      }
+    }
+
+    // Increase game-version whenever publishing a new revision.
+    setInterval(checkForUpdate, 5000);
+    document.addEventListener('visibilitychange', checkForUpdate);
+    checkForUpdate();
+  </script>
+</body>
+</html>
