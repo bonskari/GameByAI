@@ -2,7 +2,7 @@
 <html lang="fi">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="game-version" content="1.2.3">
+<meta name="game-version" content="1.3.0">
 <title>Goala</title>
 <style>
 *{box-sizing:border-box}
@@ -36,6 +36,15 @@ const count = document.querySelector('#count');
 const field = {width: 2100, height: 1450};
 const player = {x: 340, y: 430, facing: 1};
 const tallTrees = [{x:420,y:550},{x:900,y:375},{x:1450,y:765},{x:670,y:1130}];
+const families = [tallTrees[0], tallTrees[2], tallTrees[3]].map(tree => ({
+  tree, thanks: 0
+}));
+const snakes = [
+  {homeX: 810, y: 510, range: 120, phase: 0},
+  {homeX: 1360, y: 850, range: 155, phase: 2},
+  {homeX: 1670, y: 1040, range: 135, phase: 4}
+].map(snake => ({...snake, x: snake.homeX, eating: 0, retreat: 0, flower: ''}));
+let snakeGrace = 0;
 const clearings = [{x:640,y:440,rx:160,ry:110},{x:1490,y:570,rx:235,ry:145},{x:1130,y:1120,rx:220,ry:145}];
 const plants = [
   {x: 550, y: 480, flower: '🌼'}, {x: 1000, y: 240, flower: '🌷'},
@@ -93,6 +102,30 @@ updateList();
 
 const clamp = (value, min, max) => Math.min(Math.max(min, max), Math.max(min, value));
 const axis = value => Math.abs(value ?? 0) > 0.2 ? value : 0;
+function spendPlant() {
+  const plant = plants.find(plant => plant.found);
+  if (!plant) return null;
+  plant.found = false;
+  found--;
+  updateList();
+  return plant.flower;
+}
+
+function moveAnimals(dt) {
+  snakeGrace = Math.max(0, snakeGrace - dt);
+  for (const family of families) family.thanks = Math.max(0, family.thanks - dt);
+  for (const snake of snakes) {
+    snake.eating = Math.max(0, snake.eating - dt);
+    if (snake.eating > 0) {
+      snake.x = clamp(snake.x + snake.retreat * 95 * dt, 25, field.width - 25);
+    } else {
+      snake.phase += dt;
+      const target = snake.homeX + Math.sin(snake.phase) * snake.range;
+      snake.x += clamp(target - snake.x, -125 * dt, 125 * dt);
+    }
+  }
+}
+
 function play(pad, dt) {
   const a = !!pad?.buttons[0]?.pressed;
   const pressed = a && !held;
@@ -106,10 +139,17 @@ function play(pad, dt) {
       found = 0;
       plants.forEach(plant => { plant.found = false; });
       Object.assign(player, {x: 340, y: 430, facing: 1});
+      snakeGrace = 0;
+      for (const family of families) family.thanks = 0;
+      for (const snake of snakes) {
+        snake.x = snake.homeX;
+        snake.eating = 0;
+      }
       updateList();
     }
     return found ? 'Löysit kaikki! Pelaa uudestaan: A' : 'Liiku tikulla. Etsi kasveja.';
   }
+  moveAnimals(dt);
   const x = axis(pad.axes[0]) || (+!!pad.buttons[15]?.pressed - +!!pad.buttons[14]?.pressed);
   const y = axis(pad.axes[1]) || (+!!pad.buttons[13]?.pressed - +!!pad.buttons[12]?.pressed);
   if (jump) {
@@ -151,6 +191,17 @@ function play(pad, dt) {
   player.x = clamp(player.x + x * speed, 25, field.width - 25);
   player.y = clamp(player.y + y * speed, 25, field.height - 25);
   if (x) player.facing = Math.sign(x);
+  const snake = snakes.find(snake => !snake.eating &&
+    Math.hypot(snake.x - player.x, snake.y - player.y) < 38);
+  if (snake && found && snakeGrace === 0) {
+    snake.flower = spendPlant();
+    snake.retreat = snake.x >= player.x ? 1 : -1;
+    snake.eating = 1.8;
+    snakeGrace = 2.4;
+  }
+  if (snakeGrace > 1.4) return 'Käärme söi kasvin!';
+
+  const family = families.find(({tree}) => Math.hypot(tree.x - player.x, tree.y - player.y) < 75);
   const nearby = plants.find(plant => !plant.found &&
     Math.hypot(plant.x - player.x, plant.y - player.y) < 52);
   if (nearby && pressed) {
@@ -159,7 +210,16 @@ function play(pad, dt) {
     updateList();
     return found === plants.length ? 'Löysit kaikki! Pelaa uudestaan: A' : 'Liiku tikulla. Etsi kasveja.';
   }
-  return nearby ? 'Poimi kasvi: A' : tree ? 'Kiipeä puuhun: B' : 'Liiku tikulla. Etsi kasveja.';
+  if (nearby) return 'Poimi kasvi: A';
+  if (family?.thanks) return 'Kiitos!';
+  if (family && found && pressed) {
+    spendPlant();
+    family.thanks = 1.5;
+    return 'Kiitos!';
+  }
+  if (family) return found ? 'Anna kasvi: A · Kiipeä: B' : 'Etsi kasvi perheelle. Kiipeä: B';
+  if (snake) return 'Varo käärmettä!';
+  return tree ? 'Kiipeä puuhun: B' : 'Liiku tikulla. Etsi kasveja.';
 }
 
 function ellipse(x, y, rx, ry, color) {
@@ -219,6 +279,25 @@ function draw() {
     const close = Math.hypot(plant.x - player.x, plant.y - player.y) < 52;
     ellipse(plant.x, plant.y + 9, 17, 7, close ? '#f3e699' : '#3f6639');
     ctx.fillText(plant.flower, plant.x, plant.y - 5);
+  }
+  for (const {tree, thanks} of families) {
+    if (Math.hypot(tree.x - player.x, tree.y - player.y) > 250) continue;
+    ctx.font = '32px system-ui';
+    ctx.fillText('🐨', tree.x - 19, tree.y - 151);
+    ctx.font = '23px system-ui';
+    ctx.fillText('🐨', tree.x + 8, tree.y - 143);
+    ctx.fillText('🐨', tree.x + 29, tree.y - 149);
+    if (thanks) ctx.fillText('💚', tree.x, tree.y - 187);
+  }
+  for (const snake of snakes.filter(visible)) {
+    ellipse(snake.x, snake.y + 7, 23, 8, '#385832');
+    ctx.font = '38px system-ui';
+    ctx.fillText('🐍', snake.x, snake.y - 4);
+    if (snake.eating) {
+      ctx.font = '24px system-ui';
+      const progress = 1 - snake.eating / 1.8;
+      if (progress < .7) ctx.fillText(snake.flower, snake.x + 15, snake.y - 45 + 32 * progress / .7);
+    }
   }
   ellipse(player.x, player.y + 12, 19, 8, '#2f503c');
   const y = player.y - elevation;
