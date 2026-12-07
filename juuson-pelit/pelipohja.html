@@ -2,7 +2,7 @@
 <html lang="fi">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="game-version" content="1.2.2">
+<meta name="game-version" content="1.2.3">
 <title>Goala</title>
 <style>
 *{box-sizing:border-box}
@@ -13,7 +13,7 @@ header{top:.6rem;left:.6rem}
 header h1{font-size:1.2rem;margin:0}
 header small{color:#d8e6c8}
 aside{top:.6rem;left:50%;transform:translateX(-50%);text-align:center;pointer-events:none;color:#fff7d9;background:#152b23}
-#count{display:block;font-size:clamp(2rem,6vw,3rem);line-height:1.05;font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap}
+#count{display:block;font-size:clamp(2.75rem,9vw,4.5rem);line-height:1.05;font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap}
 ol{display:flex;list-style:none;padding:0;margin:.35rem 0 0;gap:.25rem;max-width:9rem;flex-wrap:wrap;justify-content:center}
 li{display:grid;place-items:center;width:1.55rem;height:1.55rem;border:1px solid #a8bb9c;border-radius:4px}
 li.found{background:#d4efa3;color:#193500;font-weight:bold}
@@ -21,7 +21,7 @@ footer{bottom:.6rem;left:50%;transform:translateX(-50%);width:max-content;max-wi
 </style>
 <canvas aria-label="Goalan metsä" id="world"></canvas>
 <header><h1>Goala</h1><small id="version"></small></header>
-<aside aria-label="Kasvilista">Kerätty <span id="count"></span><ol id="list"></ol></aside>
+<aside aria-label="Kerätyt kasvit"><span id="count"></span><ol id="list"></ol></aside>
 <footer id="hint" role="status">Yhdistä ohjain. Paina nappia.</footer>
 <script>
 const versionSelector = 'meta[name="game-version"]';
