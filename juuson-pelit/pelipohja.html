@@ -2,7 +2,7 @@
 <html lang="fi">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="game-version" content="1.3.0">
+<meta name="game-version" content="1.4.0">
 <title>Goala</title>
 <style>
 *{box-sizing:border-box}
@@ -14,14 +14,11 @@ header h1{font-size:1.2rem;margin:0}
 header small{color:#d8e6c8}
 aside{top:.6rem;left:50%;transform:translateX(-50%);text-align:center;pointer-events:none;color:#fff7d9;background:#152b23}
 #count{display:block;font-size:clamp(2.75rem,9vw,4.5rem);line-height:1.05;font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap}
-ol{display:flex;list-style:none;padding:0;margin:.35rem 0 0;gap:.25rem;max-width:9rem;flex-wrap:wrap;justify-content:center}
-li{display:grid;place-items:center;width:1.55rem;height:1.55rem;border:1px solid #a8bb9c;border-radius:4px}
-li.found{background:#d4efa3;color:#193500;font-weight:bold}
 footer{bottom:.6rem;left:50%;transform:translateX(-50%);width:max-content;max-width:95%;text-align:center}
 </style>
 <canvas aria-label="Goalan metsä" id="world"></canvas>
-<header><h1>Goala</h1><small id="version"></small></header>
-<aside aria-label="Kerätyt kasvit"><span id="count"></span><ol id="list"></ol></aside>
+<header><h1>Goala</h1><small id="version"></small><div id="level"></div></header>
+<aside aria-label="Kerätyt kasvit"><span id="count"></span></aside>
 <footer id="hint" role="status">Yhdistä ohjain. Paina nappia.</footer>
 <script>
 const versionSelector = 'meta[name="game-version"]';
@@ -30,7 +27,7 @@ document.querySelector('#version').textContent = 'Versio ' + currentVersion;
 
 const canvas = document.querySelector('#world');
 const ctx = canvas.getContext('2d');
-const list = document.querySelector('#list');
+const levelLabel = document.querySelector('#level');
 const hint = document.querySelector('#hint');
 const count = document.querySelector('#count');
 const field = {width: 2100, height: 1450};
@@ -39,25 +36,24 @@ const tallTrees = [{x:420,y:550},{x:900,y:375},{x:1450,y:765},{x:670,y:1130}];
 const families = [tallTrees[0], tallTrees[2], tallTrees[3]].map(tree => ({
   tree, thanks: 0
 }));
-const snakes = [
+const snakeRoutes = [
   {homeX: 810, y: 510, range: 120, phase: 0},
   {homeX: 1360, y: 850, range: 155, phase: 2},
   {homeX: 1670, y: 1040, range: 135, phase: 4}
-].map(snake => ({...snake, x: snake.homeX, eating: 0, retreat: 0, flower: ''}));
+];
+let snakes;
 let snakeGrace = 0;
 const clearings = [{x:640,y:440,rx:160,ry:110},{x:1490,y:570,rx:235,ry:145},{x:1130,y:1120,rx:220,ry:145}];
-const plants = [
+const startingPlants = [
   {x: 550, y: 480, flower: '🌼'}, {x: 1000, y: 240, flower: '🌷'},
   {x: 1550, y: 520, flower: '🪻'}, {x: 1850, y: 1050, flower: '🌻'},
   {x: 1130, y: 1190, flower: '🍀'}, {x: 490, y: 1070, flower: '🌸'},
   {x:700,y:419,flower:'🌺'}, {x:1400,y:620,flower:'🌿'},
   {x:1630,y:645,flower:'🌼'}, {x:1245,y:1050,flower:'🌷'}
-].map((plant, index) => {
-  const box = document.createElement('li');
-  box.setAttribute('aria-label', 'Kasvi ' + (index + 1) + ', etsimättä');
-  list.append(box);
-  return {...plant, box, found: false};
-});
+];
+let plants;
+let level = 1;
+let nextLevelIn = 0;
 
 let seed = 49;
 function random() {
@@ -65,12 +61,10 @@ function random() {
   return seed / 4294967296;
 }
 
-const trees = Array.from({length: 160}, () => ({
+let trees;
+const forest = Array.from({length: 160}, () => ({
   x: random() * field.width, y: random() * field.height, size: 23 + random() * 29
-})).filter(tree => Math.hypot(tree.x - 340, tree.y - 430) > 85 &&
-  plants.every(plant => Math.hypot(tree.x - plant.x, tree.y - plant.y) > 75) &&
-  tallTrees.every(t => Math.hypot(tree.x-t.x,tree.y-t.y) > 90) &&
-  clearings.every(c => Math.hypot((tree.x-c.x)/c.rx,(tree.y-c.y)/c.ry) > 1));
+}));
 const tufts = Array.from({length: 680}, () => ({
   x: random() * field.width, y: random() * field.height, size: 3 + random() * 9
 }));
@@ -91,14 +85,45 @@ resize();
 
 function updateList() {
   count.textContent = found + ' / ' + plants.length;
-  plants.forEach((plant, index) => {
-    plant.box.textContent = plant.found ? '✓' : '';
-    plant.box.classList.toggle('found', plant.found);
-    plant.box.setAttribute('aria-label', 'Kasvi ' + (index + 1) +
-      (plant.found ? ', löydetty' : ', etsimättä'));
-  });
 }
-updateList();
+
+function startLevel() {
+  found = 0;
+  nextLevelIn = 0;
+  snakeGrace = 0;
+  Object.assign(player, {x: 340, y: 430, facing: 1});
+  for (const family of families) family.thanks = 0;
+  const extraPlants = 2 * (level - 1);
+  const columns = Math.max(12, Math.ceil(Math.sqrt(extraPlants * 2.4)) + 4);
+  const rows = Math.max(8, Math.ceil(columns * .7));
+  const plots = Array.from({length: columns * rows}, (_, index) => ({
+    x: 90 + (index % columns) * (field.width - 180) / (columns - 1),
+    y: 90 + Math.floor(index / columns) * (field.height - 180) / (rows - 1)
+  })).filter(plot => Math.hypot(plot.x - player.x, plot.y - player.y) > 140 &&
+    startingPlants.every(plant => Math.hypot(plant.x - plot.x, plant.y - plot.y) > 60) &&
+    tallTrees.every(tree => Math.hypot(tree.x - plot.x, tree.y - plot.y) > 85));
+  const bonusPlants = Array.from({length: extraPlants}, (_, index) => {
+    const plot = plots.splice(Math.floor(random() * plots.length), 1)[0];
+    return {...plot, flower: startingPlants[index % startingPlants.length].flower};
+  });
+  plants = [...startingPlants, ...bonusPlants].map(plant => ({
+    ...plant, found: false, regrow: 0, eatenOnGround: false
+  }));
+  const extraSnakes = Array.from({length: level - 1}, (_, index) => {
+    const plant = bonusPlants[index * 2];
+    return {homeX: plant.x, y: plant.y, range: 120, phase: (index + 1) * 1.4};
+  });
+  snakes = [...snakeRoutes, ...extraSnakes].map(snake => ({
+    ...snake, x: snake.homeX, eating: 0, retreat: 0, flower: ''
+  }));
+  trees = forest.filter(tree => Math.hypot(tree.x - 340, tree.y - 430) > 85 &&
+  plants.every(plant => Math.hypot(tree.x - plant.x, tree.y - plant.y) > 75) &&
+  tallTrees.every(t => Math.hypot(tree.x-t.x,tree.y-t.y) > 90) &&
+  clearings.every(c => Math.hypot((tree.x-c.x)/c.rx,(tree.y-c.y)/c.ry) > 1));
+  levelLabel.textContent = 'Kenttä ' + level;
+  updateList();
+}
+startLevel();
 
 const clamp = (value, min, max) => Math.min(Math.max(min, max), Math.max(min, value));
 const axis = value => Math.abs(value ?? 0) > 0.2 ? value : 0;
@@ -114,6 +139,7 @@ function spendPlant() {
 function moveAnimals(dt) {
   snakeGrace = Math.max(0, snakeGrace - dt);
   for (const family of families) family.thanks = Math.max(0, family.thanks - dt);
+  for (const plant of plants) plant.regrow = Math.max(0, plant.regrow - dt);
   for (const snake of snakes) {
     snake.eating = Math.max(0, snake.eating - dt);
     if (snake.eating > 0) {
@@ -122,6 +148,15 @@ function moveAnimals(dt) {
       snake.phase += dt;
       const target = snake.homeX + Math.sin(snake.phase) * snake.range;
       snake.x += clamp(target - snake.x, -125 * dt, 125 * dt);
+      const plant = plants.find(plant => !plant.found && !plant.eatenOnGround &&
+        Math.hypot(plant.x - snake.x, plant.y - snake.y) < 30);
+      if (plant) {
+        plant.eatenOnGround = true;
+        plant.regrow = 5;
+        snake.flower = plant.flower;
+        snake.eating = 1.8;
+        snake.retreat = Math.cos(snake.phase) >= 0 ? 1 : -1;
+      }
     }
   }
 }
@@ -134,20 +169,11 @@ function play(pad, dt) {
   const climbPressed = b && !heldB;
   heldB = b;
   if (!pad) return 'Yhdistä ohjain. Paina nappia.';
-  if (found === plants.length) {
-    if (pressed) {
-      found = 0;
-      plants.forEach(plant => { plant.found = false; });
-      Object.assign(player, {x: 340, y: 430, facing: 1});
-      snakeGrace = 0;
-      for (const family of families) family.thanks = 0;
-      for (const snake of snakes) {
-        snake.x = snake.homeX;
-        snake.eating = 0;
-      }
-      updateList();
-    }
-    return found ? 'Löysit kaikki! Pelaa uudestaan: A' : 'Liiku tikulla. Etsi kasveja.';
+  if (nextLevelIn > 0) {
+    nextLevelIn -= dt;
+    if (nextLevelIn > 0) return 'Kaikki kerätty! Seuraava kenttä…';
+    level++;
+    startLevel();
   }
   moveAnimals(dt);
   const x = axis(pad.axes[0]) || (+!!pad.buttons[15]?.pressed - +!!pad.buttons[14]?.pressed);
@@ -202,13 +228,17 @@ function play(pad, dt) {
   if (snakeGrace > 1.4) return 'Käärme söi kasvin!';
 
   const family = families.find(({tree}) => Math.hypot(tree.x - player.x, tree.y - player.y) < 75);
-  const nearby = plants.find(plant => !plant.found &&
+  const nearby = plants.find(plant => !plant.found && !plant.regrow &&
     Math.hypot(plant.x - player.x, plant.y - player.y) < 52);
   if (nearby && pressed) {
     nearby.found = true;
     found++;
     updateList();
-    return found === plants.length ? 'Löysit kaikki! Pelaa uudestaan: A' : 'Liiku tikulla. Etsi kasveja.';
+    if (found === plants.length) {
+      nextLevelIn = 1.5;
+      return 'Kaikki kerätty! Seuraava kenttä…';
+    }
+    return 'Liiku tikulla. Etsi kasveja.';
   }
   if (nearby) return 'Poimi kasvi: A';
   if (family?.thanks) return 'Kiitos!';
@@ -275,7 +305,7 @@ function draw() {
   ctx.textBaseline = 'middle';
   ctx.font = '32px system-ui';
   for (const plant of plants.filter(visible)) {
-    if (plant.found) continue;
+    if (plant.found || plant.regrow) continue;
     const close = Math.hypot(plant.x - player.x, plant.y - player.y) < 52;
     ellipse(plant.x, plant.y + 9, 17, 7, close ? '#f3e699' : '#3f6639');
     ctx.fillText(plant.flower, plant.x, plant.y - 5);
